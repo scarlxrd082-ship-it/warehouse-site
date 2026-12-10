@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Складской учёт по QR-кодам</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--blue:#2864dc;--ink:#17243a;--muted:#6c7890;--line:#e4eaf2;--bg:#f4f7fb;--green:#13845b;--red:#c74747}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px Arial,sans-serif}
+header{background:#fff;border-bottom:1px solid var(--line);padding:16px 5%;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.brand{font-weight:800;font-size:19px}.brand span{background:var(--blue);color:#fff;padding:9px;border-radius:10px;margin-right:9px}
+main{max-width:1150px;margin:28px auto;padding:0 18px}.heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:30px}.muted{color:var(--muted);font-size:13px}.heading p{margin:7px 0 22px}
+button{border:0;border-radius:9px;background:var(--blue);color:white;padding:11px 14px;font-weight:700;cursor:pointer}button.secondary{background:#fff;border:1px solid var(--line);color:var(--ink)}button.red{background:var(--red)}
+input,select{width:100%;padding:11px;border:1px solid #dce4ef;border-radius:9px;font:inherit;min-width:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px}
+.card,.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 8px 24px #1930520b}
+.stat small{color:var(--muted)}.num{font-size:27px;font-weight:800;margin-top:8px}
+.layout{display:grid;grid-template-columns:1.5fr 1fr;gap:16px}.card h2{font-size:17px;margin:0 0 15px}
+.search{display:flex;gap:8px;margin-bottom:12px}.tablewrap{overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:520px}th,td{text-align:left;padding:12px 9px;border-bottom:1px solid #edf1f6;font-size:13px}th{font-size:11px;color:#8390a3;text-transform:uppercase}
+.sub{color:var(--muted);font-size:11px;margin-top:4px}.badge{padding:5px 8px;border-radius:20px;font-size:11px;font-weight:bold}.ok{background:#e6f6ef;color:var(--green)}.low{background:#fff5df;color:#a76a0b}.out{background:#fff0ef;color:var(--red)}
+.tools{display:grid;gap:15px}.scan{padding:14px;text-align:center;background:#f8faff;border:1px dashed #b8c9e5;border-radius:12px}.scan p{font-size:13px;color:var(--muted);line-height:1.5}
+.row{display:flex;gap:8px}.row>*{flex:1}.history-item{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #edf1f6;padding:10px 0;font-size:12px}.history-item:last-child{border:0}
+#reader{max-width:100%;margin-top:12px}dialog{border:0;border-radius:14px;padding:0;width:min(440px,calc(100% - 24px));box-shadow:0 20px 70px #152b4a44}dialog::backdrop{background:#14223877}.modal{padding:20px}.modal h2{margin:0 0 16px}.field{margin:10px 0}.field label{display:block;font-size:12px;color:var(--muted);font-weight:bold;margin-bottom:6px}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:15px}
+.note{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px;color:var(--muted);font-size:12px;line-height:1.5;margin-top:16px}
+#toast{position:fixed;right:18px;bottom:18px;background:#20314c;color:#fff;padding:13px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;max-width:min(420px,calc(100% - 36px));z-index:5}#toast.show{opacity:1}
+.connection{font-size:12px;color:var(--green);white-space:nowrap}.connection.error{color:var(--red)}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}@media(max-width:480px){h1{font-size:24px}.stats{gap:8px}.stat{padding:13px}.num{font-size:23px}.card{padding:14px}}
+</style>
+</head>
+<body>
+<header><div class="brand"><span>QR</span>Складской учёт</div><div id="connection" class="connection">Подключение к базе…</div></header>
+<main>
+  <div class="heading"><div><h1>Панель управления складом</h1><p class="muted">Сканирование QR-кодов и учёт движения товаров</p></div><button id="addOpen">＋ Добавить товар</button></div>
+  <section class="stats">
+    <div class="stat"><small>Наименований</small><div class="num" id="countProducts">0</div></div>
+    <div class="stat"><small>Всего единиц</small><div class="num" id="countUnits">0</div></div>
+    <div class="stat"><small>Низкий остаток</small><div class="num" id="countLow">0</div></div>
+    <div class="stat"><small>Операций сегодня</small><div class="num" id="countOps">0</div></div>
+  </section>
+  <div class="layout">
+    <section class="card">
+      <h2>Товары на складе</h2>
+      <div class="search"><input id="search" placeholder="Поиск по названию, категории или QR-коду"><button class="secondary" id="resetSearch">Сбросить</button></div>
+      <div class="tablewrap"><table><thead><tr><th>Товар</th><th>Категория</th><th>Остаток</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="products"></tbody></table></div>
+      <p id="empty" class="muted" hidden>Товары не найдены.</p>
+    </section>
+    <aside class="tools">
+      <section class="card">
+        <h2>Сканирование QR-кода</h2>
+        <div class="scan"><div style="font-size:34px">▦</div><b>Считайте код товара камерой</b><p>Разрешите доступ к камере или введите идентификатор вручную.</p><button id="scanStart">Открыть камеру</button><div id="reader" hidden></div></div>
+        <div class="field"><label for="qrInput">QR-идентификатор</label><input id="qrInput" placeholder="Например, QR001"></div>
+        <button class="secondary" style="width:100%" id="find">Найти товар</button>
+      </section>
+      <section class="card"><h2>Последние операции</h2><div id="history"></div></section>
+    </aside>
+  </div>
+  <div class="note"><b>Облачное хранение:</b> товары и операции загружаются из общей базы Supabase. Страница периодически обновляет данные, поэтому изменения с других устройств появляются автоматически. Для реального склада настройте вход сотрудников и индивидуальные права доступа. Доступ к камере обычно требует HTTPS.</div>
+</main>
+
+<dialog id="productModal"><form class="modal" id="productForm">
+<h2>Добавить товар</h2>
+<div class="field"><label>Наименование</label><input id="pName" required placeholder="Например, Клавиатура"></div>
+<div class="field"><label>QR-идентификатор</label><input id="pCode" required placeholder="Например, QR004"></div>
+<div class="field"><label>Категория</label><input id="pCategory" required placeholder="Например, Периферия"></div>
+<div class="row"><div class="field"><label>Количество</label><input id="pQty" type="number" min="0" value="0" required></div><div class="field"><label>Минимальный остаток</label><input id="pMin" type="number" min="0" value="5" required></div></div>
+<div class="actions"><button type="button" class="secondary" data-close="productModal">Отмена</button><button>Сохранить</button></div>
+</form></dialog>
+
+<dialog id="operationModal"><form class="modal" id="operationForm">
+<h2 id="opTitle">Складская операция</h2><p class="muted" id="opProduct"></p><input id="opCode" type="hidden">
+<div class="field"><label>Тип операции</label><select id="opType"><option value="receipt">Поступление</option><option value="writeoff">Списание</option></select></div>
+<div class="field"><label>Количество</label><input id="opQty" type="number" min="1" value="1" required></div>
+<div class="actions"><button type="button" class="secondary" data-close="operationModal">Отмена</button><button>Подтвердить</button></div>
+</form></dialog>
+
+<dialog id="unknownModal"><div class="modal"><h2>Товар не найден</h2><p class="muted">Идентификатор <b id="unknownCode"></b> отсутствует в каталоге.</p><div class="actions"><button class="secondary" data-close="unknownModal">Закрыть</button><button id="addUnknown">Добавить товар</button></div></div></dialog>
+<div id="toast" role="status"></div>
+
+<script>
+const SUPABASE_URL = "https://wsonnytuiaudsvsnraht.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_X1FfjnMhu_McSacTk8YPPw_veORt5af";
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+
+let data={products:[],history:[]};
+let scanner=null, unknown="";
+const $=id=>document.getElementById(id);
+function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function notify(t){$("toast").textContent=t;$("toast").classList.add("show");clearTimeout(notify.timer);notify.timer=setTimeout(()=>$("toast").classList.remove("show"),3500)}
+function setConnection(message,error=false){$("connection").textContent=message;$("connection").classList.toggle("error",error)}
+function status(p){return p.qty===0?["Нет в наличии","out"]:p.qty<=p.min?["Мало","low"]:["В наличии","ok"]}
+function render(){
+ const q=$("search").value.toLowerCase().trim(), list=data.products.filter(p=>(p.name+" "+p.category+" "+p.id).toLowerCase().includes(q));
+ $("products").innerHTML=list.map(p=>{const s=status(p);return `<tr><td><b>${safe(p.name)}</b><div class="muted">${safe(p.id)}</div></td><td>${safe(p.category)}</td><td><b>${p.qty} шт.</b></td><td><span class="badge ${s[1]}">${s[0]}</span></td><td><button class="secondary" data-op="receipt" data-id="${safe(p.id)}" title="Поступление">＋</button> <button class="secondary" data-op="writeoff" data-id="${safe(p.id)}" title="Списание">−</button></td></tr>`}).join("");
+ $("empty").hidden=!!list.length;
+ $("countProducts").textContent=data.products.length;
+ $("countUnits").textContent=data.products.reduce((a,p)=>a+p.qty,0);
+ $("countLow").textContent=data.products.filter(p=>p.qty<=p.min).length;
+ const today=new Date().toDateString();$("countOps").textContent=data.history.filter(h=>new Date(h.date).toDateString()===today).length;
+ $("history").innerHTML=data.history.slice(0,6).map(h=>`<div class="history-item"><div><b>${safe(h.name)}</b><div class="muted">${h.type==="receipt"?"Поступление":"Списание"} · ${new Date(h.date).toLocaleString("ru-RU")}</div></div><b style="color:${h.type==="receipt"?"#13845b":"#c74747"}">${h.type==="receipt"?"+":"−"}${h.qty}</b></div>`).join("")||'<p class="muted">Операций пока нет.</p>';
+}
+async function loadData(showError=true){
+ try{
+  const [pr,op]=await Promise.all([
+   db.from("products").select("*").order("created_at",{ascending:true}),
+   db.from("operations").select("id,product_id,operation_type,quantity,created_at,products(name,qr_code)").order("created_at",{ascending:false}).limit(100)
+  ]);
+  if(pr.error)throw pr.error;if(op.error)throw op.error;
+  data.products=(pr.data||[]).map(p=>({dbid:p.id,id:p.qr_code,name:p.name,category:p.category||"",qty:Number(p.quantity),min:Number(p.min_stock??5)}));
+  data.history=(op.data||[]).map(o=>({name:o.products?.name||"Товар",id:o.products?.qr_code||"",type:o.operation_type,qty:Number(o.quantity),date:o.created_at}));
+  render();setConnection("● Общая база подключена");
+ }catch(e){console.error(e);setConnection("Ошибка подключения к базе",true);if(showError)notify("Не удалось загрузить данные: "+(e.message||"проверьте настройки Supabase"))}
+}
+function openOperation(p,type="receipt"){
+ $("opCode").value=p.id;$("opProduct").textContent=`${p.name} (${p.id}), остаток: ${p.qty} шт.`;
+ $("opType").value=type;$("opQty").value=1;$("opTitle").textContent=type==="receipt"?"Поступление товара":"Списание товара";$("operationModal").showModal();
+}
+function lookup(code){
+ code=code.trim();if(!code)return notify("Введите QR-идентификатор.");
+ let parsed=code;try{const j=JSON.parse(code);if(j.product_id)parsed=String(j.product_id)}catch{}
+ const p=data.products.find(x=>x.id.toLowerCase()===parsed.toLowerCase());
+ if(p){$("qrInput").value=p.id;openOperation(p)}else{unknown=parsed;$("unknownCode").textContent=parsed;$("unknownModal").showModal()}
+}
+$("addOpen").onclick=()=>{$("productForm").reset();$("productModal").showModal()};
+$("productForm").onsubmit=async e=>{
+ e.preventDefault();
+ const p={qr_code:$("pCode").value.trim(),name:$("pName").value.trim(),category:$("pCategory").value.trim(),quantity:Number($("pQty").value),min_stock:Number($("pMin").value)};
+ if(data.products.some(x=>x.id.toLowerCase()===p.qr_code.toLowerCase()))return notify("Такой QR-идентификатор уже существует.");
+ if(!Number.isInteger(p.quantity)||p.quantity<0||!Number.isInteger(p.min_stock)||p.min_stock<0)return notify("Проверьте количество и минимальный остаток.");
+ const {error}=await db.from("products").insert(p);
+ if(error){notify("Не удалось добавить товар: "+error.message);return}
+ $("productModal").close();await loadData(false);notify("Товар добавлен в общую базу.");
+};
+$("products").onclick=e=>{const b=e.target.closest("button[data-op]");if(!b)return;const p=data.products.find(x=>x.id===b.dataset.id);if(p)openOperation(p,b.dataset.op)};
+$("operationForm").onsubmit=async e=>{
+ e.preventDefault();
+ const p=data.products.find(x=>x.id===$("opCode").value),type=$("opType").value,n=Number($("opQty").value);
+ if(!p||!Number.isInteger(n)||n<=0)return notify("Проверьте количество.");
+ if(type==="writeoff"&&n>p.qty)return notify("Недостаточно товара для списания.");
+ // Сначала обновляем остаток с проверкой текущего значения, затем записываем операцию.
+ const newQty=p.qty+(type==="receipt"?n:-n);
+ const {data:updated,error:updateError}=await db.from("products").update({quantity:newQty,updated_at:new Date().toISOString()}).eq("qr_code",p.id).eq("quantity",p.qty).select("id").maybeSingle();
+ if(updateError){notify("Ошибка изменения остатка: "+updateError.message);return}
+ if(!updated){await loadData(false);notify("Остаток уже изменился на другом устройстве. Проверьте данные и повторите операцию.");return}
+ const {error:opError}=await db.from("operations").insert({product_id:p.dbid,operation_type:type,quantity:n});
+ if(opError){await loadData(false);notify("Остаток изменён, но запись истории не сохранилась: "+opError.message);return}
+ $("operationModal").close();await loadData(false);notify("Операция сохранена в общей базе.");
+};
+$("opType").onchange=()=>{$("opTitle").textContent=$("opType").value==="receipt"?"Поступление товара":"Списание товара"};
+$("find").onclick=()=>lookup($("qrInput").value);$("qrInput").onkeydown=e=>{if(e.key==="Enter")lookup(e.target.value)};
+$("search").oninput=render;$("resetSearch").onclick=()=>{$("search").value="";render()};
+$("addUnknown").onclick=()=>{$("unknownModal").close();$("productForm").reset();$("pCode").value=unknown;$("productModal").showModal()};
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>$(b.dataset.close).close());
+$("scanStart").onclick=async()=>{
+ if(!window.Html5Qrcode)return notify("Библиотека сканирования не загрузилась. Проверьте интернет.");
+ $("reader").hidden=false;
+ try{scanner=new Html5Qrcode("reader");await scanner.start({facingMode:"environment"},{fps:10,qrbox:{width:220,height:220}},async text=>{await scanner.stop();scanner.clear();scanner=null;$("reader").hidden=true;$("qrInput").value=text;lookup(text)},()=>{})}
+ catch(err){$("reader").hidden=true;notify("Камера недоступна. Разрешите доступ или введите код вручную.")}
+};
+loadData();
+setInterval(()=>loadData(false),5000);
+</script>
+</body>
+</html>
